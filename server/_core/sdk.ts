@@ -344,7 +344,7 @@ class SDKServer {
     });
 
     if (error) {
-      throw new Error(error.message);
+      throw error;
     }
 
     if (!data.session) {
@@ -424,7 +424,8 @@ class SDKServer {
   }
 
   async verifySession(
-    cookieValue: string | undefined | null
+    cookieValue: string | undefined | null,
+    logFailure = true
   ): Promise<{ openId: string; appId: string; name: string } | null> {
     if (!cookieValue) {
       console.warn("[Auth] Missing session cookie");
@@ -447,7 +448,9 @@ class SDKServer {
       const { openId, appId, name } = payload as Record<string, unknown>;
 
       if (!isNonEmptyString(openId) || !isNonEmptyString(name)) {
-        console.warn("[Auth] Session payload missing required fields");
+        if (logFailure) {
+          console.warn("[Auth] Session payload missing required fields");
+        }
         return null;
       }
 
@@ -457,7 +460,9 @@ class SDKServer {
         name,
       };
     } catch (error) {
-      console.warn("[Auth] Session verification failed", String(error));
+      if (logFailure) {
+        console.warn("[Auth] Session verification failed", String(error));
+      }
       return null;
     }
   }
@@ -521,25 +526,17 @@ class SDKServer {
 
     const bearerToken = this.getBearerToken(req);
     if (bearerToken) {
-      const user = await this.authenticateSupabaseRequest(bearerToken);
+      // App-issued teacher sessions can be verified without contacting Supabase Auth.
+      const session = await this.verifySession(bearerToken, false);
+      const user = session
+        ? await db.getUserByOpenId(session.openId)
+        : await this.authenticateSupabaseRequest(bearerToken);
       if (user) {
         await db.upsertUser({
           openId: user.openId,
           lastSignedIn: new Date(),
         });
         return user;
-      }
-
-      const bearerSession = await this.verifySession(bearerToken);
-      if (bearerSession) {
-        const bearerUser = await db.getUserByOpenId(bearerSession.openId);
-        if (bearerUser) {
-          await db.upsertUser({
-            openId: bearerUser.openId,
-            lastSignedIn: new Date(),
-          });
-          return bearerUser;
-        }
       }
     }
 

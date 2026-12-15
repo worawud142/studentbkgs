@@ -1,4 +1,5 @@
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
@@ -254,6 +255,15 @@ export const appRouter = router({
             input.password
           );
         } catch (error) {
+          if (isAuthRetryableFetchError(error)) {
+            console.error("[Auth] Supabase sign-in unavailable", {
+              status: error.status,
+            });
+            throw new TRPCError({
+              code: "SERVICE_UNAVAILABLE",
+              message: "ติดต่อระบบยืนยันตัวตนแอดมินไม่ได้ กรุณาลองใหม่ภายหลัง",
+            });
+          }
           const message =
             error instanceof Error
               ? error.message
@@ -321,7 +331,13 @@ export const appRouter = router({
             /^[A-Z0-9_]+$/.test(databaseError.code)
               ? databaseError.code
               : "UNKNOWN";
-          console.error("[Auth] Teacher account lookup failed", { code });
+          const tenantMissing =
+            code === "XX000" &&
+            databaseError instanceof Error &&
+            /tenant(?:\/user| or user)?\b.*not found/i.test(databaseError.message);
+          console.error("[Auth] Teacher account lookup failed", {
+            code: tenantMissing ? "POOLER_TENANT_NOT_FOUND" : code,
+          });
           throw new TRPCError({
             code: "SERVICE_UNAVAILABLE",
             message:

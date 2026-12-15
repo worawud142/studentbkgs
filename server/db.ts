@@ -69,8 +69,8 @@ const DEFAULT_POR6_ACTIVITY_LABELS = {
 
 function getPoolOptions() {
   const connectionUrl = new URL(ENV.databaseUrl);
-  const isSupabase = /supabase\.co|pooler\.supabase\.com/i.test(
-    ENV.databaseUrl
+  const isSupabase = /\.(?:supabase\.co|pooler\.supabase\.com)$/i.test(
+    connectionUrl.hostname
   );
 
   return {
@@ -78,7 +78,8 @@ function getPoolOptions() {
     port: Number(connectionUrl.port || "5432"),
     user: decodeURIComponent(connectionUrl.username),
     password: decodeURIComponent(connectionUrl.password),
-    database: connectionUrl.pathname.replace(/^\//, "") || "postgres",
+    database: decodeURIComponent(connectionUrl.pathname.slice(1)) || "postgres",
+    connectionTimeoutMillis: 10000,
     ssl: isSupabase ? { rejectUnauthorized: false } : undefined,
     max: process.env.VERCEL ? 1 : undefined,
   } satisfies ConstructorParameters<typeof Pool>[0];
@@ -88,11 +89,17 @@ export async function getDb() {
   if (!_db && ENV.databaseUrl) {
     try {
       _pool = new Pool(getPoolOptions());
-      _db = drizzle(_pool, { schema });
-    } catch (error) {
-      console.warn("[Database] Failed to connect:", error);
-      _db = null;
+    } catch {
+      throw Object.assign(new Error("Invalid database configuration"), {
+        code: "INVALID_DATABASE_URL",
+      });
     }
+    _pool.on("error", error => {
+      console.error("[Database] Idle connection lost", {
+        code: (error as NodeJS.ErrnoException).code,
+      });
+    });
+    _db = drizzle(_pool, { schema });
   }
   return _db;
 }
