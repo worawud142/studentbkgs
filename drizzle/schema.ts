@@ -13,7 +13,9 @@ import {
   varchar,
 } from "drizzle-orm/pg-core";
 
-const APP_DB_SCHEMA = process.env.DB_SCHEMA ?? "studentbkgs";
+const APP_DB_SCHEMA = process.env.STUDENTBKGS_DATABASE_URL || process.env.STUDENTBKGS_PUBLISHABLE_KEY
+  ? "studentbkgs"
+  : process.env.DB_SCHEMA ?? "studentbkgs";
 const scopedSchema: any =
   APP_DB_SCHEMA === "public"
     ? {

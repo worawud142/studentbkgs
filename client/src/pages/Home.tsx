@@ -56,7 +56,7 @@ export default function Home() {
         email: trimmedEmail,
         password: trimmedPassword,
       });
-      if (result.session) {
+      if (result.sessionToken) {
         setAppSessionToken(result.sessionToken);
         setSupabaseAuthSession(result.session as never);
         if (result.user) {

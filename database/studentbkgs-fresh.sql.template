@@ -1,0 +1,369 @@
+-- Fresh installation only. A collision must abort the entire transaction.
+-- Bind the admin to an existing, verified Auth UUID. No changes to auth or public.
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '30s';
+SET LOCAL search_path = pg_catalog;
+DO $preflight$
+BEGIN
+  IF to_regnamespace('studentbkgs') IS NOT NULL OR to_regrole('studentbkgs_app') IS NOT NULL THEN
+    RAISE EXCEPTION 'Application schema or role already exists. No changes made.';
+  END IF;
+  IF (SELECT count(*) FROM auth.users WHERE id = '__ADMIN_UID__'::uuid
+      AND lower(email) = '__ADMIN_EMAIL__' AND email_confirmed_at IS NOT NULL
+      AND deleted_at IS NULL AND (banned_until IS NULL OR banned_until <= now())) <> 1 THEN
+    RAISE EXCEPTION 'Expected verified administrator not found';
+  END IF;
+END
+$preflight$;
+
+CREATE ROLE studentbkgs_app LOGIN NOINHERIT CONNECTION LIMIT 6 PASSWORD '__SCRAM_VERIFIER__';
+ALTER ROLE studentbkgs_app SET search_path = pg_catalog,studentbkgs;
+DO $isolation$
+BEGIN
+  IF EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname IN ('public','auth','storage') AND c.relkind in ('r','p','v','m','f')
+      AND has_table_privilege('studentbkgs_app',c.oid,'INSERT,UPDATE,DELETE,TRUNCATE')) THEN
+    RAISE EXCEPTION 'Inherited write access detected. Stopping before installation.';
+  END IF;
+END
+$isolation$;
+
+CREATE SCHEMA "studentbkgs";
+CREATE TYPE "studentbkgs"."attendance_status" AS ENUM('present', 'absent', 'late', 'excused');
+CREATE TYPE "studentbkgs"."document_type" AS ENUM('por1', 'por5', 'por6');
+CREATE TYPE "studentbkgs"."gender" AS ENUM('male', 'female');
+CREATE TYPE "studentbkgs"."grade_result" AS ENUM('pass', 'fail', 'incomplete', 'exempted');
+CREATE TYPE "studentbkgs"."school_level" AS ENUM('primary', 'secondary');
+CREATE TYPE "studentbkgs"."student_status" AS ENUM('active', 'transferred', 'graduated', 'dropped');
+CREATE TYPE "studentbkgs"."subject_level" AS ENUM('primary', 'secondary', 'both');
+CREATE TYPE "studentbkgs"."submission_status" AS ENUM('pending_review', 'auto_scored', 'confirmed', 'rejected');
+CREATE TYPE "studentbkgs"."teaching_level" AS ENUM('primary', 'secondary', 'both');
+CREATE TYPE "studentbkgs"."user_role" AS ENUM('user', 'teacher', 'admin', 'reviewer');
+CREATE TABLE "studentbkgs"."academic_years" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"year" integer NOT NULL,
+	"semester" integer,
+	"level" "studentbkgs"."school_level" NOT NULL,
+	"isActive" boolean DEFAULT false NOT NULL,
+	"startDate" date,
+	"endDate" date,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."assignment_answer_keys" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"assignmentId" integer NOT NULL,
+	"categoryId" integer NOT NULL,
+	"template" varchar(80) DEFAULT 'network_boarding_pass_t568b' NOT NULL,
+	"title" varchar(200) NOT NULL,
+	"maxScore" numeric(6, 2) NOT NULL,
+	"answers" jsonb NOT NULL,
+	"autoScoreMinConfidence" numeric(4, 2) DEFAULT '0.85' NOT NULL,
+	"isActive" boolean DEFAULT true NOT NULL,
+	"createdBy" integer NOT NULL,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."assignment_submissions" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"assignmentId" integer NOT NULL,
+	"categoryId" integer NOT NULL,
+	"answerKeyId" integer,
+	"studentId" integer,
+	"qrRawValue" text,
+	"imageDataUrl" text NOT NULL,
+	"status" "studentbkgs"."submission_status" DEFAULT 'pending_review' NOT NULL,
+	"detectedAnswers" jsonb,
+	"matchedAnswers" jsonb,
+	"suggestedScore" numeric(6, 2),
+	"confirmedScore" numeric(6, 2),
+	"confidence" numeric(4, 2),
+	"reviewNote" text,
+	"aiFeedback" text,
+	"reviewedBy" integer,
+	"reviewedAt" timestamp with time zone,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."attendance" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"assignmentId" integer NOT NULL,
+	"studentId" integer NOT NULL,
+	"date" date NOT NULL,
+	"status" "studentbkgs"."attendance_status" NOT NULL,
+	"note" text,
+	"recordedBy" integer NOT NULL,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."classroom_homeroom_teachers" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"classroomId" integer NOT NULL,
+	"teacherUserId" integer NOT NULL,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."classrooms" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"name" varchar(50) NOT NULL,
+	"level" "studentbkgs"."school_level" NOT NULL,
+	"grade" integer NOT NULL,
+	"room" integer NOT NULL,
+	"academicYearId" integer NOT NULL,
+	"homeroomTeacherId" integer,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."exported_documents" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"documentType" "studentbkgs"."document_type" NOT NULL,
+	"title" varchar(300) NOT NULL,
+	"classroomId" integer,
+	"studentId" integer,
+	"academicYearId" integer NOT NULL,
+	"fileUrl" text,
+	"fileKey" varchar(500),
+	"fileSize" integer,
+	"exportedBy" integer NOT NULL,
+	"metadata" jsonb,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."grade_results" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"assignmentId" integer NOT NULL,
+	"studentId" integer NOT NULL,
+	"totalScore" numeric(6, 2),
+	"grade" varchar(5),
+	"result" "studentbkgs"."grade_result",
+	"attendanceHours" integer DEFAULT 0,
+	"totalHours" integer DEFAULT 0,
+	"isFinalized" boolean DEFAULT false NOT NULL,
+	"finalizedAt" timestamp with time zone,
+	"finalizedBy" integer,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."qr_scan_devices" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"name" varchar(120) NOT NULL,
+	"assignmentId" integer NOT NULL,
+	"deviceTokenHash" varchar(128) NOT NULL,
+	"isActive" boolean DEFAULT true NOT NULL,
+	"lastSeenAt" timestamp with time zone,
+	"lastScanAt" timestamp with time zone,
+	"createdBy" integer NOT NULL,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "qr_scan_devices_deviceTokenHash_unique" UNIQUE("deviceTokenHash")
+);
+CREATE TABLE "studentbkgs"."qr_scan_logs" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"deviceId" integer NOT NULL,
+	"assignmentId" integer NOT NULL,
+	"studentId" integer,
+	"rawValue" text NOT NULL,
+	"status" varchar(32) NOT NULL,
+	"message" text,
+	"scannedAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."qr_scan_sessions" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"deviceId" integer NOT NULL,
+	"teacherUserId" integer NOT NULL,
+	"assignmentId" integer NOT NULL,
+	"isActive" boolean DEFAULT true NOT NULL,
+	"openedAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"lastScanAt" timestamp with time zone,
+	"closedAt" timestamp with time zone,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."school_settings" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"schoolName" varchar(200) DEFAULT 'โรงเรียนบ้านขัวก่าย' NOT NULL,
+	"officeName" varchar(300) DEFAULT 'สำนักงานเขตพื้นที่การศึกษาประถมศึกษาสกลนคร เขต 3',
+	"schoolLogoUrl" text,
+	"homeroomTeacherName" varchar(200),
+	"academicHeadName" varchar(200),
+	"directorName" varchar(200),
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."score_categories" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"assignmentId" integer NOT NULL,
+	"name" varchar(100) NOT NULL,
+	"maxScore" numeric(6, 2) NOT NULL,
+	"weight" numeric(5, 2) DEFAULT '100.00',
+	"order" integer DEFAULT 0,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."scores" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"categoryId" integer NOT NULL,
+	"studentId" integer NOT NULL,
+	"score" numeric(6, 2),
+	"note" text,
+	"recordedBy" integer NOT NULL,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."student_por6_assessments" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"studentId" integer NOT NULL,
+	"academicYearId" integer NOT NULL,
+	"competencies" jsonb,
+	"readingThinkingWriting" varchar(50) DEFAULT 'ดีเยี่ยม',
+	"attributes" jsonb,
+	"activities" jsonb,
+	"activityLabels" jsonb,
+	"updatedBy" integer,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."students" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"studentCode" varchar(20) NOT NULL,
+	"prefix" varchar(10),
+	"firstName" varchar(100) NOT NULL,
+	"lastName" varchar(100) NOT NULL,
+	"nationalId" varchar(13),
+	"birthDate" date,
+	"gender" "studentbkgs"."gender",
+	"classroomId" integer NOT NULL,
+	"studentNumber" integer,
+	"status" "studentbkgs"."student_status" DEFAULT 'active' NOT NULL,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "students_studentCode_unique" UNIQUE("studentCode")
+);
+CREATE TABLE "studentbkgs"."subjects" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"subjectCode" varchar(20) NOT NULL,
+	"name" varchar(200) NOT NULL,
+	"credits" numeric(3, 1) DEFAULT '1.0',
+	"level" "studentbkgs"."subject_level" NOT NULL,
+	"gradeGroup" varchar(20),
+	"subjectGroup" varchar(100),
+	"subjectType" varchar(20) DEFAULT 'basic' NOT NULL,
+	"description" text,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."teacher_profiles" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"userId" integer NOT NULL,
+	"teacherCode" varchar(20),
+	"prefix" varchar(10),
+	"firstName" varchar(100) NOT NULL,
+	"lastName" varchar(100) NOT NULL,
+	"phone" varchar(20),
+	"teachingLevel" "studentbkgs"."teaching_level" DEFAULT 'secondary' NOT NULL,
+	"isHomeroom" boolean DEFAULT false NOT NULL,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."teaching_assignments" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"teacherId" integer NOT NULL,
+	"subjectId" integer NOT NULL,
+	"classroomId" integer NOT NULL,
+	"academicYearId" integer NOT NULL,
+	"hoursPerWeek" integer DEFAULT 1,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."teaching_schedule_slots" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"assignmentId" integer NOT NULL,
+	"dayOfWeek" integer NOT NULL,
+	"startTime" varchar(5) NOT NULL,
+	"endTime" varchar(5) NOT NULL,
+	"label" varchar(120),
+	"isActive" boolean DEFAULT true NOT NULL,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE TABLE "studentbkgs"."users" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"openId" varchar(64) NOT NULL,
+	"name" text,
+	"email" varchar(320),
+	"loginMethod" varchar(64),
+	"passwordHash" text,
+	"role" "studentbkgs"."user_role" DEFAULT 'user' NOT NULL,
+	"createdAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"updatedAt" timestamp with time zone DEFAULT now() NOT NULL,
+	"lastSignedIn" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "users_openId_unique" UNIQUE("openId")
+);
+CREATE UNIQUE INDEX "one_teacher_per_class" ON studentbkgs.classroom_homeroom_teachers ("classroomId","teacherUserId");
+CREATE UNIQUE INDEX "one_por6_per_year" ON studentbkgs.student_por6_assessments ("studentId","academicYearId");
+CREATE UNIQUE INDEX "teacher_code_unique" ON studentbkgs.teacher_profiles (lower("teacherCode"));
+CREATE UNIQUE INDEX "teacher_user_unique" ON studentbkgs.teacher_profiles ("userId");
+
+REVOKE ALL ON SCHEMA studentbkgs FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON ALL TABLES IN SCHEMA studentbkgs FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA studentbkgs FROM PUBLIC, anon, authenticated, service_role;
+GRANT USAGE ON SCHEMA studentbkgs TO studentbkgs_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA studentbkgs TO studentbkgs_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA studentbkgs TO studentbkgs_app;
+ALTER TABLE "studentbkgs"."academic_years" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."academic_years" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."assignment_answer_keys" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."assignment_answer_keys" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."assignment_submissions" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."assignment_submissions" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."attendance" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."attendance" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."classroom_homeroom_teachers" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."classroom_homeroom_teachers" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."classrooms" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."classrooms" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."exported_documents" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."exported_documents" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."grade_results" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."grade_results" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."qr_scan_devices" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."qr_scan_devices" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."qr_scan_logs" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."qr_scan_logs" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."qr_scan_sessions" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."qr_scan_sessions" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."school_settings" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."school_settings" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."score_categories" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."score_categories" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."scores" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."scores" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."student_por6_assessments" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."student_por6_assessments" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."students" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."students" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."subjects" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."subjects" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."teacher_profiles" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."teacher_profiles" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."teaching_assignments" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."teaching_assignments" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."teaching_schedule_slots" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."teaching_schedule_slots" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+ALTER TABLE "studentbkgs"."users" ENABLE ROW LEVEL SECURITY;
+CREATE POLICY application_only ON "studentbkgs"."users" FOR ALL TO studentbkgs_app USING (current_user = 'studentbkgs_app') WITH CHECK (current_user = 'studentbkgs_app');
+DO $protect$
+BEGIN
+  IF (SELECT count(*) FROM pg_tables WHERE schemaname='studentbkgs' AND rowsecurity) <> 21
+     OR (SELECT count(*) FROM pg_type WHERE typnamespace='studentbkgs'::regnamespace AND typtype='e') <> 10 THEN
+    RAISE EXCEPTION 'Incomplete installation';
+  END IF;
+END
+$protect$;
+INSERT INTO studentbkgs.users ("openId", name, email, "loginMethod", role)
+  SELECT id::text, 'Administrator', email, 'supabase', 'admin'
+  FROM auth.users WHERE id = '__ADMIN_UID__'::uuid AND lower(email) = '__ADMIN_EMAIL__';
+DO $verify$
+BEGIN
+  IF (SELECT count(*) FROM studentbkgs.users WHERE role='admin') <> 1 THEN
+    RAISE EXCEPTION 'Missing application administrator';
+  END IF;
+END
+$verify$;
+COMMIT;

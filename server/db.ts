@@ -2,6 +2,8 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { createHash, randomUUID } from "crypto";
 import { Pool } from "pg";
+import { rootCertificates } from "node:tls";
+import { supabaseCa } from "./_core/supabaseCa";
 import {
   InsertUser,
   academicYears,
@@ -69,6 +71,12 @@ const DEFAULT_POR6_ACTIVITY_LABELS = {
 
 function getPoolOptions() {
   const connectionUrl = new URL(ENV.databaseUrl);
+  if (ENV.isolated && (
+    connectionUrl.protocol !== "postgresql:" ||
+    connectionUrl.hostname !== "aws-1-ap-northeast-2.pooler.supabase.com" ||
+    connectionUrl.port !== "6543" || connectionUrl.pathname !== "/postgres" ||
+    decodeURIComponent(connectionUrl.username) !== "studentbkgs_app.qceqiasyoufutqnsbbjp"
+  )) throw new Error("Unexpected StudentBKGS connection target");
   const isSupabase = /\.(?:supabase\.co|pooler\.supabase\.com)$/i.test(
     connectionUrl.hostname
   );
@@ -80,7 +88,9 @@ function getPoolOptions() {
     password: decodeURIComponent(connectionUrl.password),
     database: decodeURIComponent(connectionUrl.pathname.slice(1)) || "postgres",
     connectionTimeoutMillis: 10000,
-    ssl: isSupabase ? { rejectUnauthorized: false } : undefined,
+    ssl: ENV.isolated
+      ? { rejectUnauthorized: true, ca: [...rootCertificates, supabaseCa] }
+      : isSupabase ? { rejectUnauthorized: false } : undefined,
     max: process.env.VERCEL ? 1 : undefined,
   } satisfies ConstructorParameters<typeof Pool>[0];
 }
@@ -118,6 +128,7 @@ function quotedSchemaName() {
 }
 
 async function ensurePor6Tables() {
+  if (ENV.isolated) return;
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const schemaName = quotedSchemaName();
@@ -169,6 +180,7 @@ async function ensurePor6Tables() {
 }
 
 async function ensureClassroomHomeroomTable() {
+  if (ENV.isolated) return;
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const schemaName = quotedSchemaName();
@@ -187,6 +199,7 @@ async function ensureClassroomHomeroomTable() {
 }
 
 async function ensureQrScanTables() {
+  if (ENV.isolated) return;
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const schemaName = quotedSchemaName();
@@ -241,6 +254,7 @@ async function ensureQrScanTables() {
 }
 
 async function ensureTeachingScheduleTables() {
+  if (ENV.isolated) return;
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const schemaName = quotedSchemaName();
@@ -263,6 +277,7 @@ async function ensureTeachingScheduleTables() {
 }
 
 async function ensureAssignmentBoxTables() {
+  if (ENV.isolated) return;
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const schemaName = quotedSchemaName();
@@ -3872,7 +3887,7 @@ export async function createExportedDocument(
 ) {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
-  if (data.documentType === "por5") {
+  if (!ENV.isolated && data.documentType === "por5") {
     const schemaName = ENV.dbSchema.replace(/"/g, '""');
     await db
       .execute(

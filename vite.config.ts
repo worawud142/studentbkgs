@@ -154,6 +154,11 @@ const plugins = [react(), tailwindcss(), jsxLocPlugin(), vitePluginManusRuntime(
 
 export default defineConfig({
   plugins,
+  define: {
+    "import.meta.env.STUDENTBKGS_SERVER_AUTH": JSON.stringify(Boolean(
+      process.env.STUDENTBKGS_DATABASE_URL || process.env.STUDENTBKGS_PUBLISHABLE_KEY
+    )),
+  },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),

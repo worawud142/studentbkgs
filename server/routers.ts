@@ -234,7 +234,7 @@ export const appRouter = router({
       .mutation(async ({ input }) => updateSchoolSettings(input as any)),
   }),
   auth: router({
-    me: publicProcedure.query(opts => opts.ctx.user),
+    me: publicProcedure.query(({ ctx }) => ctx.user ? { ...ctx.user, passwordHash: null } : null),
     supabaseLogin: publicProcedure
       .input(
         z.object({ email: z.string().email(), password: z.string().min(1) })
@@ -303,7 +303,8 @@ export const appRouter = router({
           maxAge: ONE_YEAR_MS,
         });
 
-        return { success: true, user, session: result.session, sessionToken };
+        return { success: true, user: { ...user, passwordHash: null },
+          session: ENV.isolated ? null : result.session, sessionToken };
       }),
     localLogin: publicProcedure
       .input(
@@ -386,7 +387,7 @@ export const appRouter = router({
           maxAge: ONE_YEAR_MS,
         });
 
-        return { success: true, user, sessionToken };
+        return { success: true, user: { ...user, passwordHash: null }, sessionToken };
       }),
     devLogin: publicProcedure
       .input(

@@ -1,11 +1,12 @@
 import { createClient, type Session } from "@supabase/supabase-js";
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim();
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
+const serverAuth = import.meta.env.STUDENTBKGS_SERVER_AUTH === true;
+const supabaseUrl = serverAuth ? undefined : import.meta.env.VITE_SUPABASE_URL?.trim();
+const supabaseAnonKey = serverAuth ? undefined : import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
 
-export const isSupabaseAuthConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+export const isSupabaseAuthConfigured = serverAuth || Boolean(supabaseUrl && supabaseAnonKey);
 
-export const supabase = isSupabaseAuthConfigured
+export const supabase = supabaseUrl && supabaseAnonKey
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         autoRefreshToken: true,

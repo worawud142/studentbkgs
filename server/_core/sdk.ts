@@ -190,6 +190,7 @@ class SDKServer {
 
   private getSessionSecret() {
     const secret = ENV.cookieSecret;
+    if (ENV.isolated && !secret) throw new Error("Missing session signing key");
     return new TextEncoder().encode(secret);
   }
 
@@ -246,6 +247,13 @@ class SDKServer {
       }
 
       const userRecord = data.user;
+      if (ENV.isolated) {
+        // A shared Auth project may contain users for other applications.
+        // Only the explicitly linked admin UUID can sign in through Auth.
+        const linked = await db.getUserByOpenId(userRecord.id);
+        return linked?.role === "admin" && linked.loginMethod === "supabase"
+          ? linked : null;
+      }
       const email = userRecord.email ?? null;
       const openId = userRecord.id || email;
       if (!openId) {
@@ -447,7 +455,7 @@ class SDKServer {
       });
       const { openId, appId, name } = payload as Record<string, unknown>;
 
-      if (!isNonEmptyString(openId) || !isNonEmptyString(name)) {
+      if ((ENV.isolated && appId !== ENV.appId) || !isNonEmptyString(openId) || !isNonEmptyString(name)) {
         if (logFailure) {
           console.warn("[Auth] Session payload missing required fields");
         }
@@ -578,6 +586,7 @@ class SDKServer {
       };
     }
 
+    if (ENV.isolated && !user) throw ForbiddenError("User not found");
     // If user not in DB, sync from OAuth server automatically
     if (!user) {
       try {
