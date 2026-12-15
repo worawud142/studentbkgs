@@ -307,8 +307,27 @@ export const appRouter = router({
           });
         }
 
-        const resolved = await resolveLoginUser(input.username);
-        const user = resolved.user;
+        let user: Awaited<ReturnType<typeof resolveLoginUser>>["user"];
+        try {
+          ({ user } = await resolveLoginUser(input.username));
+        } catch (error) {
+          // Drizzle wraps the PostgreSQL error in the cause of its query error.
+          const databaseError =
+            error instanceof Error ? (error.cause ?? error) : error;
+          const code =
+            databaseError instanceof Error &&
+            "code" in databaseError &&
+            typeof databaseError.code === "string" &&
+            /^[A-Z0-9_]+$/.test(databaseError.code)
+              ? databaseError.code
+              : "UNKNOWN";
+          console.error("[Auth] Teacher account lookup failed", { code });
+          throw new TRPCError({
+            code: "SERVICE_UNAVAILABLE",
+            message:
+              "ระบบอ่านข้อมูลบัญชีครูไม่ได้ในขณะนี้ กรุณาลองใหม่ภายหลังหรือติดต่อผู้ดูแลระบบ",
+          });
+        }
 
         if (!user) {
           throw new TRPCError({
