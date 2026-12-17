@@ -23,7 +23,17 @@ export type SessionPayload = {
   openId: string;
   appId: string;
   name: string;
+  adminRevision?: number;
 };
+
+function checkAdminRevision(user: User, session: SessionPayload | null) {
+  if (!ENV.isolated || user.loginMethod !== "supabase") return;
+  // Pre-upgrade sessions have no revision. Only accept them for untouched accounts.
+  const revision = session?.adminRevision ?? user.createdAt.getTime();
+  if (!session || user.role !== "admin" || user.updatedAt.getTime() !== revision) {
+    throw ForbiddenError("Please sign in again");
+  }
+}
 
 const EXCHANGE_TOKEN_PATH = `/webdev.v1.WebDevAuthPublicService/ExchangeToken`;
 const GET_USER_INFO_PATH = `/webdev.v1.WebDevAuthPublicService/GetUserInfo`;
@@ -338,6 +348,38 @@ class SDKServer {
     return { session: data.session, user };
   }
 
+  async changeAdminPassword(user: User, current: string, next: string) {
+    if (!ENV.isolated || user.role !== "admin" || user.loginMethod !== "supabase" || !user.email) {
+      return "not_linked";
+    }
+    // Never share the temporary Supabase session between requests.
+    const client = createSupabaseAuthClient();
+    if (!client) return "unavailable";
+    let authenticated = false;
+    try {
+      const signIn = await client.auth.signInWithPassword({
+        email: user.email, password: current,
+      });
+      if (signIn.error) {
+        return signIn.error.code === "invalid_credentials" ? "invalid_password" : "unavailable";
+      }
+      authenticated = !!signIn.data.session;
+      if (!authenticated || signIn.data.user?.id !== user.openId) return "not_linked";
+      const result = await client.auth.updateUser({ password: next });
+      if (result.error) {
+        if (result.error.code === "weak_password" || result.error.code === "same_password") {
+          return "rejected";
+        }
+        return "unavailable";
+      }
+      return result.data.user?.id === user.openId ? "changed" : "unavailable";
+    } catch {
+      return "unavailable";
+    } finally {
+      if (authenticated) await client.auth.signOut({ scope: "local" }).catch(() => {});
+    }
+  }
+
   async loginSupabaseWithEmail(
     email: string,
     password: string
@@ -400,13 +442,14 @@ class SDKServer {
    */
   async createSessionToken(
     openId: string,
-    options: { expiresInMs?: number; name?: string } = {}
+    options: { expiresInMs?: number; name?: string; adminRevision?: number } = {}
   ): Promise<string> {
     return this.signSession(
       {
         openId,
         appId: ENV.appId,
         name: options.name || "",
+        adminRevision: options.adminRevision,
       },
       options
     );
@@ -425,6 +468,7 @@ class SDKServer {
       openId: payload.openId,
       appId: payload.appId,
       name: payload.name,
+      adminRevision: payload.adminRevision,
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setExpirationTime(expirationSeconds)
@@ -434,7 +478,7 @@ class SDKServer {
   async verifySession(
     cookieValue: string | undefined | null,
     logFailure = true
-  ): Promise<{ openId: string; appId: string; name: string } | null> {
+  ): Promise<SessionPayload | null> {
     if (!cookieValue) {
       console.warn("[Auth] Missing session cookie");
       return null;
@@ -466,6 +510,7 @@ class SDKServer {
         openId,
         appId: isNonEmptyString(appId) ? appId : ENV.appId,
         name,
+        ...(typeof payload.adminRevision === "number" ? { adminRevision: payload.adminRevision } : {}),
       };
     } catch (error) {
       if (logFailure) {
@@ -538,8 +583,9 @@ class SDKServer {
       const session = await this.verifySession(bearerToken, false);
       const user = session
         ? await db.getUserByOpenId(session.openId)
-        : await this.authenticateSupabaseRequest(bearerToken);
+        : ENV.isolated ? null : await this.authenticateSupabaseRequest(bearerToken);
       if (user) {
+        checkAdminRevision(user, session);
         await db.upsertUser({
           openId: user.openId,
           lastSignedIn: new Date(),
@@ -609,6 +655,7 @@ class SDKServer {
       throw ForbiddenError("User not found");
     }
 
+    checkAdminRevision(user, session);
     await db.upsertUser({
       openId: user.openId,
       lastSignedIn: signedInAt,

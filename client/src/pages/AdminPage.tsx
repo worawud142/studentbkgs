@@ -1,5 +1,6 @@
 import { trpc } from "@/lib/trpc";
 import TeacherLayout from "@/components/TeacherLayout";
+import { AdminPasswordDialog } from "@/components/AdminPasswordDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -36,7 +37,6 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { isAdminRole, roleLabel } from "@shared/roles";
-import { useLocation } from "wouter";
 
 function formatTeacherName(row: any) {
   return (
@@ -159,8 +159,6 @@ function HomeroomClassroomPicker({
 
 export default function AdminPage() {
   const { user } = useAuth();
-  const [, navigate] = useLocation();
-  const utils = trpc.useUtils();
 
   if (!isAdminRole(user?.role)) {
     return (
@@ -176,6 +174,11 @@ export default function AdminPage() {
   return (
     <TeacherLayout title="ผู้ดูแลระบบ">
       <div className="space-y-5 animate-fade-in">
+        {import.meta.env.STUDENTBKGS_SERVER_AUTH === true && user?.email && user.loginMethod === "supabase" && (
+          <div className="flex justify-end">
+            <AdminPasswordDialog email={user.email} />
+          </div>
+        )}
         <Tabs defaultValue="academic">
           <TabsList className="grid grid-cols-6 w-full max-w-5xl">
             <TabsTrigger value="academic">

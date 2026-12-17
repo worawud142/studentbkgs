@@ -492,6 +492,18 @@ export async function getAllUsers() {
   return rows.map(sanitizeUserRow);
 }
 
+// Sign-in only touches lastSignedIn. Changing this account revision invalidates
+// StudentBKGS session tokens without modifying the shared Auth user's profile.
+export async function invalidateAdminSessions(openId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("DB not available");
+  const result = await db.update(users)
+    .set({ updatedAt: sql`greatest(clock_timestamp(), ${users.updatedAt} + interval '1 millisecond')` })
+    .where(and(eq(users.openId, openId), eq(users.role, "admin"), eq(users.loginMethod, "supabase")))
+    .returning({ id: users.id });
+  if (result.length !== 1) throw new Error("Admin record unavailable");
+}
+
 export async function updateUserRole(
   userId: number,
   role: "teacher" | "admin" | "reviewer"

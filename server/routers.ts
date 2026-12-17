@@ -18,6 +18,7 @@ import {
 } from "./_core/trpc";
 import {
   createAcademicYear,
+  invalidateAdminSessions,
   closeAcademicYear,
   createClassroom,
   createExportedDocument,
@@ -235,6 +236,33 @@ export const appRouter = router({
   }),
   auth: router({
     me: publicProcedure.query(({ ctx }) => ctx.user ? { ...ctx.user, passwordHash: null } : null),
+    changeAdminPassword: adminProcedure
+      .input(z.object({
+        currentPassword: z.string().min(1).max(4096),
+        newPassword: z.string().min(12).max(128),
+      }).strict())
+      .mutation(async ({ ctx, input }) => {
+        if (input.newPassword.trim() !== input.newPassword || input.currentPassword === input.newPassword) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "ใช้รหัสใหม่ที่ต่างจากเดิมและไม่มีช่องว่างหัวท้าย" });
+        }
+        const status = await sdk.changeAdminPassword(ctx.user, input.currentPassword, input.newPassword);
+        if (status !== "changed") {
+          const messages = {
+            not_linked: "บัญชีนี้ไม่ได้เชื่อมกับผู้ดูแลระบบใน Supabase",
+            invalid_password: "รหัสผ่านปัจจุบันไม่ถูกต้อง",
+            rejected: "ระบบไม่รับรหัสผ่านนี้ กรุณาใช้รหัสใหม่ที่เดายากขึ้น",
+            unavailable: "ยังยืนยันผลการเปลี่ยนรหัสผ่านไม่ได้ กรุณาลองเข้าสู่ระบบใหม่",
+          };
+          throw new TRPCError({
+            code: status === "unavailable" ? "SERVICE_UNAVAILABLE" : "BAD_REQUEST",
+            message: messages[status],
+          });
+        }
+        const sessionsRevoked = await invalidateAdminSessions(ctx.user.openId)
+          .then(() => true, () => false);
+        ctx.res.clearCookie(COOKIE_NAME, { ...getSessionCookieOptions(ctx.req), maxAge: -1 });
+        return { sessionsRevoked };
+      }),
     supabaseLogin: publicProcedure
       .input(
         z.object({ email: z.string().email(), password: z.string().min(1) })
@@ -295,6 +323,7 @@ export const appRouter = router({
         const sessionToken = await sdk.createSessionToken(user.openId, {
           name: user.name || "",
           expiresInMs: ONE_YEAR_MS,
+          adminRevision: ENV.isolated ? user.updatedAt.getTime() : undefined,
         });
 
         const cookieOptions = getSessionCookieOptions(ctx.req);
