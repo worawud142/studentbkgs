@@ -10,3 +10,6 @@ node_modules/
 server/_core/__pycache__/
 *.py[cod]
 vite.config.ts.bak
+tmp/
+.vercel/
+brain/

@@ -1,3 +1,4 @@
+import { ENV } from "./env";
 import type { Request, Response } from "express";
 
 const SECRET_HEADER = "x-excel-service-secret";
@@ -26,7 +27,11 @@ function excelServiceBaseUrl() {
   if (!baseUrl) {
     throw new Error("EXCEL_SERVICE_URL is required when EXCEL_RUNTIME=remote");
   }
-  return baseUrl.replace(/\/+$/, "");
+  const origin = baseUrl.replace(/\/+$/, "");
+  if (ENV.isolated && origin !== "https://studentbkgs.onrender.com") {
+    throw new Error("Unexpected Excel service destination");
+  }
+  return origin;
 }
 
 function excelServiceHeaders(contentType?: string) {
@@ -70,16 +75,13 @@ async function readErrorMessage(response: globalThis.Response) {
 }
 
 export async function proxyRemoteExcelDownload(
-  req: Request,
   res: Response,
   remotePath: string
 ) {
-  const query = req.originalUrl.includes("?")
-    ? req.originalUrl.slice(req.originalUrl.indexOf("?"))
-    : "";
   const response = await fetch(
-    `${excelServiceBaseUrl()}${remotePath}${query}`,
+    `${excelServiceBaseUrl()}${remotePath}`,
     {
+      redirect: "error",
       headers: excelServiceHeaders(),
     }
   );
@@ -107,6 +109,7 @@ export async function parseStudentsWorkbookRemote(input: {
     `${excelServiceBaseUrl()}/api/excel/student-import`,
     {
       method: "POST",
+      redirect: "error",
       headers: excelServiceHeaders("application/json"),
       body: JSON.stringify(input),
     }

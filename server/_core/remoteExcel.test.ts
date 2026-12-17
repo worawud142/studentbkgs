@@ -39,6 +39,7 @@ describe("remote Excel client", () => {
       "https://excel-service.example.com/api/excel/student-import",
       {
         method: "POST",
+        redirect: "error",
         headers: {
           "content-type": "application/json",
           "x-excel-service-secret": SECRET,

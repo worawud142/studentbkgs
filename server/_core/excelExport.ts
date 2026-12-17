@@ -278,8 +278,8 @@ async function buildClassPayload(assignmentId: number) {
   const students = await getStudentsByClassroom(
     assignment.assignment.classroomId
   );
-  const categories = await getScoreCategories(assignmentId);
-  const scores = await getScoresByAssignment(assignmentId);
+  const categories = await getScoreCategories(assignmentId, { readOnly: true });
+  const scores = await getScoresByAssignment(assignmentId, { readOnly: true });
   const gradeResults = await getGradeResults(assignmentId);
   const attendance = await getAttendanceByAssignment(assignmentId);
 

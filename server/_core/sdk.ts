@@ -73,6 +73,7 @@ const SUPABASE_AUTH_CLIENT = createSupabaseAuthClient();
 
 class OAuthService {
   constructor(private client: ReturnType<typeof axios.create>) {
+    if (ENV.isolated) return;
     if (ENV.oAuthServerUrl) {
       console.log("[OAuth] Initialized with baseURL:", ENV.oAuthServerUrl);
     } else if (ENV.isProduction) {

@@ -3,6 +3,7 @@ import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
+import { canReadDocument } from "./_core/documentAccess";
 import { ENV } from "./_core/env";
 import { notifyOwner } from "./_core/notification";
 import { systemRouter } from "./_core/systemRouter";
@@ -1441,14 +1442,18 @@ export const appRouter = router({
   por6: router({
     getStudentReport: protectedProcedure
       .input(z.object({ studentId: z.number() }))
-      .query(async ({ input }) => {
+      .query(async ({ ctx, input }) => {
+        if (!(await canReadDocument(ctx.user, input))) throw new TRPCError({ code: "FORBIDDEN" });
         const report = await getPor6StudentReport(input.studentId);
         if (!report) throw new TRPCError({ code: "NOT_FOUND" });
         return report;
       }),
     getClassroomReports: protectedProcedure
       .input(z.object({ classroomId: z.number() }))
-      .query(async ({ input }) => getPor6ClassroomReports(input.classroomId)),
+      .query(async ({ ctx, input }) => {
+        if (!(await canReadDocument(ctx.user, input))) throw new TRPCError({ code: "FORBIDDEN" });
+        return getPor6ClassroomReports(input.classroomId);
+      }),
     saveAssessment: editorProcedure
       .input(
         z.object({

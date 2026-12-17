@@ -7,6 +7,9 @@ import net from "net";
 import os from "os";
 import path from "path";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
+import { installationReady } from "./readiness";
+import { sdk } from "./sdk";
+import { canReadDocument, parseExportTarget } from "./documentAccess";
 import { buildExport } from "./excelExport";
 import {
   academicPrintContentType,
@@ -118,12 +121,11 @@ async function createStudentImportTemplate(outputPath: string) {
 }
 
 async function proxyRemoteExcelRoute(
-  req: express.Request,
   res: express.Response,
   remotePath: string
 ) {
   try {
-    await proxyRemoteExcelDownload(req, res, remotePath);
+    await proxyRemoteExcelDownload(res, remotePath);
   } catch (error) {
     console.error("[Remote Excel] proxy failed", error);
     res.status(502).json({
@@ -153,6 +155,10 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 
 export function createApp() {
   const app = express();
+  app.get("/api/health/ready", async (_req, res) => {
+    const ok = await installationReady();
+    res.set("Cache-Control", "no-store").status(ok ? 200 : 503).json({ ok });
+  });
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
@@ -218,7 +224,6 @@ export function createApp() {
   app.get("/api/student-import-template", async (req, res) => {
     if (isRemoteExcelRuntime()) {
       await proxyRemoteExcelRoute(
-        req,
         res,
         "/api/excel/student-import-template"
       );
@@ -256,41 +261,55 @@ export function createApp() {
   app.get(
     ["/api/templates/:templateId", "/api/excel/templates/:templateId"],
     async (req, res) => {
-      const isExcelServiceRoute = req.path.startsWith("/api/excel/");
+      res.set("Cache-Control", "private, no-store");
+      const isExcelServiceRoute = req.path.toLowerCase().startsWith("/api/excel/");
       if (isExcelServiceRoute && !requireExcelServiceAuth(req, res)) return;
 
       const template = TEMPLATE_FILES[req.params.templateId as TemplateId];
 
-      if (!template) {
+      if (!Object.hasOwn(TEMPLATE_FILES, req.params.templateId) || !template) {
         res.status(404).json({ error: "Template not found" });
         return;
       }
 
-      const shouldExport =
-        req.query.export === "1" || req.query.export === "true";
-
-      if (!isExcelServiceRoute && isRemoteExcelRuntime()) {
-        await proxyRemoteExcelRoute(
-          req,
-          res,
-          `/api/excel/templates/${encodeURIComponent(req.params.templateId)}`
-        );
+      const target = parseExportTarget(req.query);
+      if (!target || (target.studentId && req.params.templateId !== "academic-print")) {
+        res.status(400).json({ error: "Invalid export target" });
         return;
       }
+      if (!isExcelServiceRoute) {
+        const user = await sdk.authenticateRequest(req).catch(() => null);
+        if (!user) {
+          res.status(401).json({ error: "Sign in required" });
+          return;
+        }
+        if (!(await canReadDocument(user, target).catch(() => false))) {
+          res.status(403).json({ error: "Access denied" });
+          return;
+        }
+      }
 
-      const assignmentId =
-        typeof req.query.assignmentId === "string"
-          ? Number(req.query.assignmentId)
-          : undefined;
-      const studentId =
-        typeof req.query.studentId === "string"
-          ? Number(req.query.studentId)
-          : undefined;
+      const { assignmentId, studentId } = target;
+      const shouldExport = Boolean(assignmentId || studentId);
       const level =
         typeof req.query.level === "string" &&
         ["primary", "secondary"].includes(req.query.level)
           ? (req.query.level as "primary" | "secondary")
           : undefined;
+
+      if (!isExcelServiceRoute && isRemoteExcelRuntime()) {
+        // Only forward the exact parameters authorized above.
+        const params = new URLSearchParams();
+        if (level) params.set("level", level);
+        if (shouldExport) params.set("export", "1");
+        if (assignmentId) params.set("assignmentId", String(assignmentId));
+        if (studentId) params.set("studentId", String(studentId));
+        await proxyRemoteExcelRoute(
+          res,
+          `/api/excel/templates/${req.params.templateId}?${params}`
+        );
+        return;
+      }
 
       if (shouldExport) {
         try {
@@ -396,6 +415,9 @@ export function createApp() {
 }
 
 export async function startServer() {
+  if (process.env.RENDER === "true" && !(await installationReady())) {
+    throw Error("StudentBKGS configuration or connectivity check failed");
+  }
   const app = createApp();
   const server = createServer(app);
 
@@ -425,5 +447,8 @@ export async function startServer() {
 }
 
 if (!process.env.VERCEL) {
-  startServer().catch(console.error);
+  startServer().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
 }

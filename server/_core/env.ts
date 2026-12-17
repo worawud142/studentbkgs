@@ -5,7 +5,7 @@ function envValue(name: string) {
 
 // The new installation has independent settings. Never combine the legacy
 // project's connection, owner or Auth credentials with this database.
-const isolated = Boolean(process.env.STUDENTBKGS_DATABASE_URL || process.env.STUDENTBKGS_PUBLISHABLE_KEY);
+const isolated = Boolean(process.env.RENDER === "true" || process.env.STUDENTBKGS_DATABASE_URL || process.env.STUDENTBKGS_PUBLISHABLE_KEY);
 export const ENV = {
   isolated,
   appId: isolated ? "studentbkgs-bkgs" : envValue("VITE_APP_ID") ?? "studentbkgs",

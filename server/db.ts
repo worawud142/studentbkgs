@@ -2712,7 +2712,7 @@ async function ensureFixedFinalCategories(
   return nextCategories;
 }
 
-export async function getScoreCategories(assignmentId: number): Promise<any[]> {
+export async function getScoreCategories(assignmentId: number, options?: { readOnly: boolean }): Promise<any[]> {
   const db = await getDb();
   if (!db) return [];
   const existing = await db
@@ -2720,7 +2720,7 @@ export async function getScoreCategories(assignmentId: number): Promise<any[]> {
     .from(scoreCategories)
     .where(eq(scoreCategories.assignmentId, assignmentId))
     .orderBy(scoreCategories.order, scoreCategories.createdAt);
-  const ensured = await ensureFixedFinalCategories(
+  const ensured = options?.readOnly ? existing : await ensureFixedFinalCategories(
     assignmentId,
     existing as any[]
   );
@@ -2800,10 +2800,10 @@ export async function getScoresByCategory(categoryId: number) {
   return db.select().from(scores).where(eq(scores.categoryId, categoryId));
 }
 
-export async function getScoresByAssignment(assignmentId: number) {
+export async function getScoresByAssignment(assignmentId: number, options?: { readOnly: boolean }) {
   const db = await getDb();
   if (!db) return [];
-  const cats = await getScoreCategories(assignmentId);
+  const cats = await getScoreCategories(assignmentId, options);
   if (cats.length === 0) return [];
   const catIds = cats.map(c => c.id);
   return db.select().from(scores).where(inArray(scores.categoryId, catIds));

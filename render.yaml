@@ -8,23 +8,13 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-      - key: DATABASE_URL
+      - key: STUDENTBKGS_DATABASE_URL
+        sync: false
+      - key: STUDENTBKGS_PUBLISHABLE_KEY
         sync: false
       - key: JWT_SECRET
         sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_ANON_KEY
-        sync: false
-      - key: OWNER_OPEN_ID
-        sync: false
-      - key: OAUTH_SERVER_URL
-        sync: false
-      - key: VITE_SUPABASE_URL
-        sync: false
-      - key: VITE_SUPABASE_ANON_KEY
-        sync: false
-      - key: VITE_APP_ID
-        sync: false
-      - key: VITE_OAUTH_PORTAL_URL
+      - key: EXCEL_RUNTIME
+        value: python
+      - key: EXCEL_SERVICE_SECRET
         sync: false
