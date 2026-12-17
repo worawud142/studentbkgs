@@ -813,17 +813,18 @@ function repairAttendanceTotalFormulas(
   workbook: ExcelJS.Workbook,
   students: Record<string, any>[]
 ) {
-  const worksheet = workbook.getWorksheet("เวลาเรียน (4)");
-  if (!worksheet) return;
-
-  students.forEach((_student, index) => {
-    const cell = worksheet.getCell(6 + index, 50); // AX = รวมเวลาเรียน
-    const formula = cell.formula;
-    if (!formula || formula.includes("'ปก (1)'!E11")) return;
-    cell.value = {
-      formula: `(${formula})*'ปก (1)'!E11`,
-    };
-  });
+  for (const name of ["เวลาเรียน (4)", "เวลาเรียน (7)"]) {
+    const worksheet = workbook.getWorksheet(name);
+    if (!worksheet) continue;
+    students.forEach((_student, index) => {
+      const cell = worksheet.getCell(6 + index, 50); // AX = รวมเวลาเรียน
+      const formula = cell.formula;
+      if (!formula || formula.includes("'ปก (1)'!E11")) return;
+      cell.value = {
+        formula: `(${formula})*'ปก (1)'!E11`,
+      };
+    });
+  }
 }
 
 function writeCover(workbook: ExcelJS.Workbook, assignment: Record<string, any>) {

@@ -1,3 +1,4 @@
+import { por5WeeklyHours } from "@shared/por5";
 import { trpc } from "@/lib/trpc";
 import TeacherLayout from "@/components/TeacherLayout";
 import { AdminPasswordDialog } from "@/components/AdminPasswordDialog";
@@ -2043,6 +2044,17 @@ function ClassroomsTab() {
 }
 
 // ─── Subjects Tab ──────────────────────────────────────────────────────────────
+function Por5HoursHint({ credits }: { credits?: string | null }) {
+  const hours = por5WeeklyHours(credits);
+  return (
+    <p className="mt-1 text-xs text-slate-600">
+      {hours === null
+        ? "ปพ.5 ใช้ชั่วโมงที่ระบุในงานสอน"
+        : `ปพ.5 ใช้ ${hours} ชั่วโมงต่อสัปดาห์ ตามหน่วยกิตของรายวิชา`}
+    </p>
+  );
+}
+
 function SubjectsTab() {
   const utils = trpc.useUtils();
   const { data: subjects = [] } = trpc.subject.list.useQuery({});
@@ -2136,6 +2148,7 @@ function SubjectsTab() {
                     className="mt-1"
                     placeholder="1.0"
                   />
+                  <Por5HoursHint credits={form.credits} />
                 </div>
               </div>
               <div>
@@ -2360,6 +2373,7 @@ function SubjectsTab() {
                                 className="mt-1"
                                 placeholder="1.0"
                               />
+                              <Por5HoursHint credits={editForm.credits} />
                             </div>
                           </div>
                           <div>
@@ -2906,6 +2920,9 @@ function AssignmentsTab() {
                                   }
                                   className="mt-1"
                                   min="1"
+                                />
+                                <Por5HoursHint
+                                  credits={subjects.find(s => String(s.id) === editForm.subjectId)?.credits}
                                 />
                               </div>
                               <Button

@@ -495,19 +495,19 @@ def extend_latest_student_formulas(wb, visible_students):
 
 def repair_latest_attendance_total_formulas(wb, visible_students):
     """Convert attendance-day counts into the subject's actual taught hours."""
-    sheet_name = "เวลาเรียน (4)"
-    if sheet_name not in wb.sheetnames:
-        return
-
-    ws = wb[sheet_name]
-    for row, _student in enumerate(visible_students, start=6):
-        cell = ws.cell(row=row, column=50)  # AX = รวมเวลาเรียน
-        formula = cell.value
-        if not isinstance(formula, str) or not formula.startswith("="):
+    # Primary has a second term in sheet 7. AY already adds the two AX totals.
+    for sheet_name in ("เวลาเรียน (4)", "เวลาเรียน (7)"):
+        if sheet_name not in wb.sheetnames:
             continue
-        if "'ปก (1)'!E11" in formula:
-            continue
-        cell.value = f"=({formula[1:]})*'ปก (1)'!E11"
+        ws = wb[sheet_name]
+        for row, _student in enumerate(visible_students, start=6):
+            cell = ws.cell(row=row, column=50)  # AX = รวมเวลาเรียน
+            formula = cell.value
+            if not isinstance(formula, str) or not formula.startswith("="):
+                continue
+            if "'ปก (1)'!E11" in formula:
+                continue
+            cell.value = f"=({formula[1:]})*'ปก (1)'!E11"
 
 
 def thai_month_from_label(value):

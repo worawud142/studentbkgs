@@ -1,3 +1,4 @@
+import { por5WeeklyHours } from "../../shared/por5";
 import { spawn } from "child_process";
 import { existsSync } from "fs";
 import fs from "fs/promises";
@@ -331,7 +332,7 @@ async function buildClassPayload(assignmentId: number) {
       subjectName: subject?.name ?? "",
       subjectGroup: subject?.subjectGroup ?? "",
       subjectCredits: normalizeCellValue(subject?.credits),
-      hoursPerWeek: assignment.assignment.hoursPerWeek ?? "",
+      hoursPerWeek: por5WeeklyHours(subject?.credits, assignment.assignment.hoursPerWeek) ?? "",
       teacherName,
       homeroomTeacherName,
       homeroomTeacherNames: homeroomTeacherNameList,

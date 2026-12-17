@@ -1,3 +1,4 @@
+import { por5WeeklyHours } from "../../shared/por5";
 import { spawn } from "child_process";
 import fs from "fs/promises";
 import os from "os";
@@ -147,7 +148,7 @@ describe("excel exporter", () => {
       subjectCode: "ท11101",
       subjectName: "ภาษาไทย",
       subjectCredits: "1.0",
-      hoursPerWeek: 2,
+      hoursPerWeek: por5WeeklyHours("1.0", 1),
       teacherName: "ครูผู้สอนตัวอย่าง",
       homeroomTeacherName: "นางสมหญิง ใจดี",
       homeroomTeacherNames: ["นางสมหญิง ใจดี"],
@@ -355,6 +356,12 @@ describe("excel exporter", () => {
       const laterSheet = await readCells(outputPath, "เวลาเรียน (3)", ["L6"]);
       const totalSheet = await readCells(outputPath, "เวลาเรียน (4)", ["AX6"]);
 
+      if (assignment.classroomLevel === "primary") {
+        const second = await readCells(outputPath, "เวลาเรียน (7)", ["AX6", "AY6"]);
+        expect(second.AX6).toContain("*'ปก (1)'!E11");
+        expect(second.AY6).toContain("AX6");
+        expect(second.AY6).not.toContain("E11");
+      }
       expect(earlierSheet.AE6).toBe("/");
       expect(laterSheet.L6).toBe("ข");
       expect(totalSheet.AX6).toContain("*'ปก (1)'!E11");

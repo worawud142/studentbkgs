@@ -298,6 +298,12 @@ describe("node Excel runtime", () => {
       expect(attendanceCell?.formula).toContain("41");
       expect(attendanceCell?.formula).toContain("*'ปก (1)'!E11");
       expect(attendanceCell?.border.left.style).toBeTruthy();
+      if (level === "primary") {
+        const second = workbook.getWorksheet("เวลาเรียน (7)")!;
+        expect(second.getCell("AX41").formula).toContain("*'ปก (1)'!E11");
+        expect(second.getCell("AY41").formula).not.toContain("E11");
+        expect(second.getCell("AY41").formula).toContain("AX41");
+      }
       expect(workbook.getWorksheet(unitSheet)?.getCell(unitCell).formula).toContain(
         unitCell.replace(/^[A-Z]+/, "")
       );

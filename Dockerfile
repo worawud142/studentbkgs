@@ -17,6 +17,9 @@ RUN pnpm install --frozen-lockfile
 
 COPY . .
 
+# Exercise both original Por.5 templates with synthetic data in the deployment image.
+RUN pnpm exec vitest run server/_core/excel_exporter.test.ts -t "writes homeroom teacher"
+
 ARG VITE_APP_ID
 ARG VITE_OAUTH_PORTAL_URL
 ARG VITE_FRONTEND_FORGE_API_URL
