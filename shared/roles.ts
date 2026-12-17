@@ -12,6 +12,10 @@ export function isAdminRole(role: string | null | undefined): boolean {
   return normalizeUserRole(role) === "admin";
 }
 
+export function loginDestination(role: string | null | undefined) {
+  return isAdminRole(role) ? "/admin" : "/dashboard";
+}
+
 export function isReviewerRole(role: string | null | undefined): boolean {
   return normalizeUserRole(role) === "reviewer";
 }

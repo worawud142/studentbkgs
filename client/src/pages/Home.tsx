@@ -1,4 +1,5 @@
 import { useAuth } from "@/_core/hooks/useAuth";
+import { loginDestination } from "@shared/roles";
 import { clearDevSession, getLoginUrl, setAppSessionToken } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -12,8 +13,7 @@ import { toast } from "sonner";
 import { isSupabaseAuthConfigured, setSupabaseAuthSession } from "@/lib/supabase";
 
 export default function Home() {
-  const { isAuthenticated } = useAuth();
-  const utils = trpc.useUtils();
+  const { user } = useAuth();
   const [, navigate] = useLocation();
   const loginUrl = getLoginUrl();
   const isDevLogin = loginUrl === "/dev-login";
@@ -29,10 +29,10 @@ export default function Home() {
   const loginLabel = "เข้าสู่ระบบ";
 
   useEffect(() => {
-    if (isAuthenticated) {
-      navigate("/dashboard");
+    if (user && !adminSubmitting && !teacherSubmitting) {
+      navigate(loginDestination(user.role), { replace: true });
     }
-  }, [isAuthenticated, navigate]);
+  }, [user, adminSubmitting, teacherSubmitting, navigate]);
 
   const handleAdminSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -50,7 +50,7 @@ export default function Home() {
     }
 
     setAdminSubmitting(true);
-  try {
+    try {
       clearDevSession();
       const result = await adminLoginMutation.mutateAsync({
         email: trimmedEmail,
@@ -59,12 +59,8 @@ export default function Home() {
       if (result.sessionToken) {
         setAppSessionToken(result.sessionToken);
         setSupabaseAuthSession(result.session as never);
-        if (result.user) {
-          utils.auth.me.setData(undefined, result.user);
-        }
-        await utils.auth.me.invalidate();
         toast.success("เข้าสู่ระบบสำเร็จ");
-        window.location.assign("/dashboard");
+        window.location.replace(loginDestination(result.user.role));
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "เข้าสู่ระบบไม่สำเร็จ";
@@ -94,10 +90,8 @@ export default function Home() {
       });
       if (result.user) {
         setAppSessionToken(result.sessionToken);
-        utils.auth.me.setData(undefined, result.user);
-        await utils.auth.me.invalidate();
         toast.success("เข้าสู่ระบบสำเร็จ");
-        window.location.assign("/dashboard");
+        window.location.replace(loginDestination(result.user.role));
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : "เข้าสู่ระบบไม่สำเร็จ";

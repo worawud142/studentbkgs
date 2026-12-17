@@ -5,6 +5,7 @@ import { ENV } from "./_core/env";
 import type { TrpcContext } from "./_core/context";
 import * as db from "./db";
 import { hashPassword } from "./_core/password";
+import { loginDestination } from "../shared/roles";
 
 const { auth } = vi.hoisted(() => {
   vi.stubEnv(
@@ -65,6 +66,7 @@ it("issues a working app session for the linked admin without sending Supabase t
   });
   expect(result.session).toBeNull();
   expect(result.user.role).toBe("admin");
+  expect(loginDestination(result.user.role)).toBe("/admin");
   expect(await sdk.verifySession(result.sessionToken)).toMatchObject({
     openId: admin.openId,
   });
@@ -83,12 +85,18 @@ it("issues a working teacher session without exposing the password hash", async 
     password: "test-only",
   });
   expect(login.user.passwordHash).toBeNull();
+  expect(loginDestination(login.user.role)).toBe("/dashboard");
   expect(await sdk.verifySession(login.sessionToken)).toMatchObject({
     openId: user.openId,
   });
   expect(
     (await appRouter.createCaller({ ...ctx, user }).auth.me())?.passwordHash
   ).toBeNull();
+});
+it("keeps reviewers and unrecognized roles on the regular dashboard", () => {
+  for (const role of ["reviewer", "user", undefined, "unknown"]) {
+    expect(loginDestination(role)).toBe("/dashboard");
+  }
 });
 it("refuses previous app tokens even with the same signing key", async () => {
   const previous = await sdk.signSession({
