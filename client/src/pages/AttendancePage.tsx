@@ -18,7 +18,7 @@ import { useState, useEffect, useRef } from "react";
 import { useParams } from "wouter";
 import { toast } from "sonner";
 import jsQR from "jsqr";
-import { collectQrCandidateValues } from "../../../shared/qr";
+import { findMatchingQrStudent } from "../../../shared/qr";
 
 type AttendanceStatus = "present" | "absent" | "late" | "excused";
 
@@ -365,20 +365,11 @@ export default function AttendancePage() {
     });
   };
 
-  const findStudentFromQr = (rawValue: string) => {
-    const candidates = new Set(collectQrCandidateValues(rawValue));
-    if (candidates.size === 0) return null;
-    return (
-      students.find(
-        student =>
-          candidates.has(String(student.id)) ||
-          candidates.has(student.studentCode)
-      ) ?? null
-    );
-  };
-
   const markPresentFromQr = async (rawValue: string) => {
-    const student = findStudentFromQr(rawValue);
+    const student = findMatchingQrStudent(
+      students as AttendanceStudent[],
+      rawValue
+    );
     if (!student) {
       toast.error("ไม่พบนักเรียนจาก QR นี้");
       setScannerMessage({ text: "ไม่พบนักเรียนจาก QR นี้", tone: "error" });

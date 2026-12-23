@@ -41,6 +41,52 @@ describe("qr helper", () => {
     expect(findMatchingQrStudent(students, "unknown")).toBeNull();
   });
 
+  it("uses the printed student code even when the old ID belongs to a classmate", () => {
+    const first = { id: 12, studentCode: "7001" };
+    const second = { id: 26, studentCode: "7002" };
+    const card = JSON.stringify({
+      type: "student-attendance",
+      studentId: 12,
+      studentCode: "7002",
+    });
+    for (const roster of [
+      [first, second],
+      [second, first],
+    ]) {
+      expect(findMatchingQrStudent(roster, card)).toBe(second);
+      expect(
+        findMatchingQrStudent(
+          roster,
+          "https://example.com/?id=12&studentCode=7002"
+        )
+      ).toBe(second);
+    }
+    expect(findMatchingQrStudent([first], card)).toBeNull();
+    expect(
+      findMatchingQrStudent([first], '{"studentId":12,"studentCode":""}')
+    ).toBeNull();
+  });
+
+  it("keeps code and ID lookups separate and rejects conflicting codes", () => {
+    const students = [
+      { id: 12, studentCode: "34" },
+      { id: 34, studentCode: "12" },
+    ];
+    expect(findMatchingQrStudent(students, "12")).toBe(students[1]);
+    expect(findMatchingQrStudent(students, '{"studentId":12}')).toBe(
+      students[0]
+    );
+    expect(
+      findMatchingQrStudent(
+        students,
+        '{"studentCode":"12","data":{"student_code":"34"}}'
+      )
+    ).toBeNull();
+    expect(
+      findMatchingQrStudent([students[0]], '{"studentCode":"12"}')
+    ).toBeNull();
+  });
+
   it("reads legacy, nested, and scanner-decorated student QR values", () => {
     const students = [
       { id: 21, studentCode: "00123" },

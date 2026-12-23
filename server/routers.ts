@@ -107,7 +107,7 @@ import {
 } from "./db";
 import { storagePut } from "./storage";
 import { invokeLLM } from "./_core/llm";
-import { collectQrCandidateValues } from "../shared/qr";
+import { findMatchingQrStudent } from "../shared/qr";
 
 type BoardingPassVisionResult = {
   detectedAnswers: Record<string, string>;
@@ -1401,18 +1401,13 @@ export const appRouter = router({
           });
         }
 
-        const candidates = new Set(
-          collectQrCandidateValues(input.qrRawValue ?? "")
-        );
         const classroomStudents = await getStudentsByClassroom(
           assignment.assignment.classroomId
         );
-        const matchedStudent =
-          classroomStudents.find(
-            student =>
-              candidates.has(String(student.id)) ||
-              candidates.has(student.studentCode)
-          ) ?? null;
+        const matchedStudent = findMatchingQrStudent(
+          classroomStudents.map(({ id, studentCode }) => ({ id, studentCode })),
+          input.qrRawValue ?? ""
+        );
         const analysis = await analyzeBoardingPassImage(input.imageDataUrl);
         return createAssignmentSubmission({
           ...input,
